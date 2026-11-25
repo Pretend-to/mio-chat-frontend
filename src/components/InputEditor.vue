@@ -262,6 +262,9 @@ const emit = defineEmits([
 
 const activeContactor = computed(() => props.activeContactor);
 const textarea = ref(null);
+// 回复目标的唯一真相。徽章只是它的视图；发送时从这里取值，
+// 不再从可编辑 DOM 的 .reply-badge 上反读（issue #10）。
+const replyTargetId = ref(null);
 const inputBarRef = ref(null);
 const isMobileDevice = ref(window.innerWidth < 768);
 const availableSkills = ref([]);
@@ -377,6 +380,8 @@ const { hasInput, isUploading, presend, send } = useInputSend({
   wrapText,
   ElMessage,
   emit,
+  replyTargetId,
+  clearReplyTarget,
 });
 
 const handleKeyDown = (event) => {
@@ -425,17 +430,30 @@ const unsupportedTip = () => {
   ElMessage.info("暂未支持");
 };
 
+const clearReplyTarget = () => {
+  replyTargetId.value = null;
+  if (textarea.value) {
+    textarea.value
+      .querySelectorAll(".reply-badge")
+      .forEach((badge) => badge.remove());
+  }
+};
+
 const insertReplyBadge = (message) => {
-  if (!textarea.value) return;
+  if (!textarea.value || !message) return;
 
   const existingBadge = textarea.value.querySelector(".reply-badge");
   if (existingBadge) {
     existingBadge.remove();
   }
+  // 应用状态先行：即使后面 DOM 操作失败，发送时也不会丢引用/串引用。
+  replyTargetId.value = message.id ?? null;
 
   const badgeEl = document.createElement("span");
   badgeEl.className = "reply-badge";
   badgeEl.setAttribute("contenteditable", "false");
+  // 显式标记来源：发送逻辑与安全兜底都只认应用自己插的徽章。
+  badgeEl.setAttribute("data-mio-reply-source", "app");
   badgeEl.setAttribute("data-reply-id", String(message.id));
 
   if (scopeId.value) {
@@ -465,7 +483,15 @@ const insertReplyBadge = (message) => {
     summary = summary.substring(0, 20) + "...";
   }
 
-  badgeEl.innerHTML = `<i class="iconfont yinyong" style="margin-right: 4px; font-size: 0.85em; vertical-align: middle;"></i><span>回复 ${senderName}: ${summary}</span>`;
+  const iconEl = document.createElement("i");
+  iconEl.className = "iconfont yinyong";
+  iconEl.style.marginRight = "4px";
+  iconEl.style.fontSize = "0.85em";
+  iconEl.style.verticalAlign = "middle";
+  const textEl = document.createElement("span");
+  textEl.textContent = `回复 ${senderName}: ${summary}`;
+  badgeEl.appendChild(iconEl);
+  badgeEl.appendChild(textEl);
 
   textarea.value.insertBefore(badgeEl, textarea.value.firstChild || null);
 
@@ -543,6 +569,7 @@ const setText = (text) => {
 
 defineExpose({
   insertReplyBadge,
+  clearReplyTarget,
   insertMention,
   saveDraft,
   compressAndUploadImage,

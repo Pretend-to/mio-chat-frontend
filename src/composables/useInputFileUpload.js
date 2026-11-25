@@ -66,15 +66,36 @@ export function useInputFileUpload({
     let pastedText = "";
     const imageFiles = [];
 
+    let pastedHtml = "";
+
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (item.type.indexOf("image") !== -1) {
         imageFiles.push(item.getAsFile());
       } else if (item.type === "text/plain") {
         pastedText += clipboardData.getData("text/plain");
+      } else if (item.type === "text/html") {
+        pastedHtml += clipboardData.getData("text/html");
       }
     }
 
+    // 剪贴板里只有 HTML、没有 text/plain 的情况（如从某些富文本页面复制）：
+    // 必须显式处理，绝不把原始 HTML 交给浏览器原生插入，否则粘贴内容里的
+    // class / data-* 会被当成编辑器里的业务节点（issue #10 的触发面）。
+    // 策略：剥掉全部标签，只保留纯文本，再走统一的 textToHtml 转义。
+    if (!pastedText && pastedHtml) {
+      try {
+        pastedText = new DOMParser().parseFromString(
+          pastedHtml,
+          "text/html",
+        ).body.innerText;
+      } catch {
+        pastedText = "";
+      }
+    }
+
+    // 无论来源是 text/plain 还是从 text/html 降级来的文本，最终只经过
+    // textToHtml（全量转义 & < > " '），保证写入编辑器的内容不含任何标记。
     if (pastedText) {
       const html = textToHtml(pastedText);
       insertHtmlAtCursor(html);

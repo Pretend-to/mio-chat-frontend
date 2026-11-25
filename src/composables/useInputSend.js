@@ -5,6 +5,9 @@ import { useContactorsStore } from "@/stores/contactorsStore.js";
 export function useInputSend({
   textareaRef,
   activeContactor,
+  // 回复目标由 InputEditor 的应用状态持有（insertReplyBadge / clearReplyTarget）。
+  // 绝不再从可编辑 DOM 里读取 .reply-badge，否则粘贴/DOM 注入即可伪造引用。
+  replyTargetId,
   pendingImageFiles,
   compressAndUploadImage,
   clearDraft,
@@ -14,6 +17,7 @@ export function useInputSend({
   wrapText,
   ElMessage,
   emit,
+  clearReplyTarget,
 }) {
   const contactorsStore = useContactorsStore();
   const hasInput = () => {
@@ -46,12 +50,11 @@ export function useInputSend({
     let msg = "";
     let isCommand = false;
     let openaiCmdElements = [];
-    let repliedIdFromBadge = null;
-
-    const replyBadge = textareaRef.value.querySelector(".reply-badge");
-    if (replyBadge) {
-      repliedIdFromBadge = replyBadge.getAttribute("data-reply-id");
-    }
+    // 业务元数据只从应用状态取；DOM 里出现的 .reply-badge 一律视为不可信展示层。
+    const repliedTargetId =
+      replyTargetId && typeof replyTargetId === "object"
+        ? replyTargetId.value
+        : null;
 
     const clone = textareaRef.value.cloneNode(true);
     clone.querySelectorAll(".reply-badge").forEach((b) => b.remove());
@@ -332,19 +335,19 @@ export function useInputSend({
         data: { file: imgUrl },
       });
     });
-    if (repliedIdFromBadge) {
-      const targetId = isNaN(Number(repliedIdFromBadge))
-        ? repliedIdFromBadge
-        : Number(repliedIdFromBadge);
-      container.content.push({
-        type: "reply",
-        data: { id: targetId },
-      });
-
-      const repliedMsg = activeContactor.value.messageChain.find(
-        (m) => m.id === targetId || String(m.id) === String(targetId),
+    if (repliedTargetId) {
+      // 目标必须真实存在于当前联系人的本地链表中，否则整条引用丢弃。
+      // 服务端同样会再校验一次，这里只是不让明显伪造的东西离开浏览器。
+      const repliedMsg = (activeContactor.value?.messageChain || []).find(
+        (m) => m && String(m.id) === String(repliedTargetId),
       );
-      if (repliedMsg) {
+      if (!repliedMsg) {
+        ElMessage?.warning?.("引用的消息已失效，已取消引用");
+      } else {
+        container.content.push({
+          type: "reply",
+          data: { id: repliedMsg.id },
+        });
         let plainText = "";
         if (Array.isArray(repliedMsg.content)) {
           repliedMsg.content.forEach((elm) => {
@@ -370,6 +373,8 @@ export function useInputSend({
         }
       }
     }
+    // 本次发送已经消费掉引用意图；无论是否存在都清空，避免下一条误带引用。
+    if (typeof clearReplyTarget === "function") clearReplyTarget();
     return container;
   };
   const send = async (focusInput = true) => {
