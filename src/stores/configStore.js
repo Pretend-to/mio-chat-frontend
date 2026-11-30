@@ -159,6 +159,14 @@ export const useConfigStore = defineStore("config", () => {
   /**
    * 设置管理员验证码
    */
+  /**
+   * 统一设置全量模型映射（供 WebSocket/REST 接入，SSOT 事实源）
+   */
+  function setModels(newModels) {
+    if (!newModels || typeof newModels !== "object") return;
+    models.value = newModels;
+  }
+
   function setAdminCode(code) {
     adminCode.value = code;
     configAPI.setAdminCode(code);
@@ -748,6 +756,7 @@ export const useConfigStore = defineStore("config", () => {
     userAvatarUrl,
 
     // Actions
+    setModels,
     setAdminCode,
     clearAdminCode,
     fetchAdapterTypes,

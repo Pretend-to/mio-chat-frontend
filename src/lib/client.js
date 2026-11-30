@@ -643,7 +643,8 @@ export default class Client extends EventEmitter {
       this.isConnected = false;
       this.isConnecting = true;
       this.emit("connection_connecting", true);
-      this.login(this.code).catch(() => undefined);
+      const effectiveCode = this._getEffectiveCode();
+      this.login(effectiveCode).catch(() => undefined);
     } else {
       console.log("Not logged in before, please login first");
     }
@@ -695,6 +696,17 @@ export default class Client extends EventEmitter {
    * Get user information from localStorage
    * @returns {object|false} User information or false if not found
    */
+    /**
+   * 获取当前生效的访问凭证（优先读取全局凭证单一事实源）
+   */
+  _getEffectiveCode() {
+    if (typeof localStorage !== "undefined") {
+      const stored = localStorage.getItem("admin_code");
+      if (stored) return stored;
+    }
+    return this.code || null;
+  }
+
   async getLocalStorage() {
     const client = await localforage.getItem("client");
     if (client) {
@@ -704,7 +716,7 @@ export default class Client extends EventEmitter {
     } else {
       // First-time user
       this.id = this.genFakeId();
-      this.code = null;
+      this.code = this._getEffectiveCode();
       return null;
     }
   }
@@ -715,7 +727,8 @@ export default class Client extends EventEmitter {
    */
   async loadLocalStorage(client, { hydrateMessages = true } = {}) {
     this.id = client.id || this.id || this.genFakeId();
-    this.code = client.code;
+    // 优先读取当前全局单一事实源，向后兼容 client.code
+    this.code = this._getEffectiveCode() || client.code || null;
 
     const storedContactors = Array.isArray(client.contactList)
       ? client.contactList
@@ -909,7 +922,24 @@ export default class Client extends EventEmitter {
    * @param {string} code Access code
    * @returns {Promise} Login result
    */
-  async login(code) {
+  /**
+   * 凭证变更时的平滑重新认证（SSOT 联动）
+   * @param {string|null} newCode
+   */
+  async reauth(newCode = null) {
+    this.code = newCode || null;
+    if (typeof localStorage !== "undefined") {
+      if (newCode) {
+        localStorage.setItem("admin_code", newCode);
+      } else {
+        localStorage.removeItem("admin_code");
+      }
+    }
+    this.saveNow();
+    return this.login(this.code);
+  }
+
+    async login(code) {
     this.code = code;
     this.isConnecting = true;
     this.emit("connection_connecting", true);
@@ -932,8 +962,17 @@ export default class Client extends EventEmitter {
         this.emit("connection_changed", true);
         this.emit("connection_connecting", false);
         this.config.setLlmModels(info.models);
-        // 模型规格元数据（登录即下发，按权限筛选），供 MemoryManager 等展示动态压缩上限
+        // 同步到 Pinia configStore，确立统一的 Single Source of Truth
         const configStore = getStore("config");
+        if (configStore && typeof configStore.setModels === "function") {
+          configStore.setModels(info.models);
+        } else if (configStore && info.models) {
+          configStore.models = info.models;
+        }
+        if (info.is_admin && this.code && typeof localStorage !== "undefined") {
+          localStorage.setItem("admin_code", this.code);
+        }
+        // 模型规格元数据（登录即下发，按权限筛选），供 MemoryManager 等展示动态压缩上限
         if (info.models_meta && configStore) {
           configStore.setModelsMeta(info.models_meta);
         }
@@ -1088,14 +1127,21 @@ export default class Client extends EventEmitter {
         // 支持后端推送的 models/providers 更新
         if (e.type === "models_updated" && e.data) {
           const { providers, models, models_meta, default_model } = e.data;
+          const configStore = getStore("config");
 
           // 更新模型规格元数据（按权限筛选）
-          if (models_meta) {
-            const configStore = getStore("config");
-            if (configStore) configStore.setModelsMeta(models_meta);
+          if (models_meta && configStore) {
+            configStore.setModelsMeta(models_meta);
           }
 
-          // 更新 Config 中的 llmModels
+          // 同步更新 Pinia configStore
+          if (models && configStore && typeof configStore.setModels === "function") {
+            configStore.setModels(models);
+          } else if (models && configStore) {
+            configStore.models = models;
+          }
+
+          // 更新 Config 中的 llmModels (向后兼容)
           if (
             models &&
             this.config &&
