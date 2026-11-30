@@ -1051,7 +1051,7 @@ const resolveOAuthUrl = async () => {
     }
     let url = oauthAdapter?.authUrl;
     if (!url && oauthAdapter?.description) {
-      const match = oauthAdapter.description.match(/https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth[^\s\)]+/);
+      const match = oauthAdapter.description.match(/https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth[^\s)]+/);
       if (match) url = match[0];
     }
     if (url) {

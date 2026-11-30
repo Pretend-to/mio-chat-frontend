@@ -53,6 +53,8 @@ const login = async (code) => {
         if (code && result.is_admin) {
           configStore.setAdminCode(code);
           client.syncChannelBots();
+        } else if (!code && !result.is_admin) {
+          configStore.clearAdminCode();
         }
 
         // 先看看url里有没有query

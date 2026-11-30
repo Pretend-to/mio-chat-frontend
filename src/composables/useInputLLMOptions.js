@@ -1,4 +1,6 @@
 import { ref, computed } from "vue";
+import { getActivePinia } from "pinia";
+import { useConfigStore } from "@/stores/configStore.js";
 import { client, config } from "@/lib/runtime.js";
 
 export function useInputLLMOptions({ activeContactor }) {
@@ -7,16 +9,28 @@ export function useInputLLMOptions({ activeContactor }) {
   const onebotPresets = ref(config.onebotConfig?.textwraper?.options || []);
 
   const initLLMExtraOptions = () => {
-    const allModels = client.config.getLlmModels();
+    // 优先从 Pinia configStore 读取（SSOT 事实源），向后兼容 fallback 到 client.config.getLlmModels()
+    let allModels = {};
+    if (getActivePinia()) {
+      const configStore = useConfigStore();
+      if (configStore.models && Object.keys(configStore.models).length > 0) {
+        allModels = configStore.models;
+      }
+    }
+    if (!allModels || Object.keys(allModels).length === 0) {
+      allModels = client.config.getLlmModels() || {};
+    }
+
     openaiModels.value = Object.entries(allModels).map(([provider, models]) => {
+      const modelGroups = Array.isArray(models) ? models : [];
       return {
         value: provider,
         label: provider,
-        children: models.map((modelGroup) => {
+        children: modelGroups.map((modelGroup) => {
           return {
             value: modelGroup.owner,
             label: modelGroup.owner,
-            children: modelGroup.models.map((model) => {
+            children: (modelGroup.models || []).map((model) => {
               return { value: model, label: model };
             }),
           };
@@ -26,7 +40,23 @@ export function useInputLLMOptions({ activeContactor }) {
   };
 
   const getOpenaiModelArray = (model) => {
-    const owner = client.config.getModelOwner(model);
+    let owner = client.config.getModelOwner(model);
+    if (!owner && getActivePinia()) {
+      const configStore = useConfigStore();
+      if (configStore.models) {
+        for (const groups of Object.values(configStore.models)) {
+          if (Array.isArray(groups)) {
+            for (const g of groups) {
+              if (g.models && g.models.includes(model)) {
+                owner = g.owner;
+                break;
+              }
+            }
+          }
+          if (owner) break;
+        }
+      }
+    }
     return [owner, model];
   };
 
